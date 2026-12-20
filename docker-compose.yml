@@ -1,0 +1,88 @@
+# Full stack: PostgreSQL, Redis, FastAPI, Next.js
+# Usage: docker compose up -d --build
+# App UI: http://localhost:3000  |  API docs: http://localhost:8000/docs
+
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: stockai_postgres
+    environment:
+      POSTGRES_USER: stockai
+      POSTGRES_PASSWORD: stockai
+      POSTGRES_DB: stockai
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stockai -d stockai"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    container_name: stockai_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    platform: linux/amd64
+    container_name: stockai_api
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env
+    environment:
+      APP_ENV: dev
+      JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-change-in-production}
+      DATABASE_URL: postgresql+psycopg://stockai:stockai@postgres:5432/stockai
+      REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://[::1]:3000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        BACKEND_URL: http://api:8000
+    container_name: stockai_web
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      # Server-side proxy target (Next rewrites /api → FastAPI)
+      BACKEND_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
